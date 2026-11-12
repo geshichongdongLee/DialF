@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:permission_handler/permission_handler.dart';
 
+import 'live_call_card.dart';
+import 'service_guard.dart';
+import 'settings_page.dart';
 import 'telecom.dart';
 
 void main() {
@@ -15,12 +17,15 @@ class DialfApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'DialF Phone',
-      theme: ThemeData(colorSchemeSeed: Colors.indigo, useMaterial3: true),
+      title: '面试电话助手',
+      theme: ThemeData(colorSchemeSeed: Colors.blue, useMaterial3: true),
       home: const HomePage(),
     );
   }
 }
+
+/// 电脑连接状态（服务启用标记不是服务实际运行证据；连接以真实事件为准）。
+enum ConnState { stopped, connecting, connected, error }
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -29,266 +34,228 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
-  final _id = TextEditingController();
-  final _name = TextEditingController();
-  // Filled from the saved config in _bootstrap(); never hardcode a default here — _start()
-  // saves whatever these hold, so a stale default would overwrite the real shared key.
-  final _key = TextEditingController();
-  final _addr = TextEditingController();
-
-  bool _isDefaultDialer = false;
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  ConnState _conn = ConnState.stopped;
+  String _server = '';
+  bool _serviceEnabled = false;
   bool _wiredHeadset = true;
-  bool _keepRunning = true;
-  bool _connected = false;
-  String? _server;
-  bool _running = false;
-  String _appVersion = '';
-  final List<String> _log = [];
+  String _callState = 'unknown'; // idle/active/unknown（读不到按未知）
+  String _pairedComputer = '';
   StreamSubscription<Map<String, dynamic>>? _sub;
+  Map<String, dynamic>? _liveCall;
+  Timer? _endedTimer;
+  int _callEventGeneration = 0;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _sub = Native.events().listen(_onEvent);
     _bootstrap();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_syncUiCall());
+  }
+
+  Future<void> _syncUiCall() async {
+    final generation = _callEventGeneration;
+    final current = await Native.currentUiCall();
+    if (!mounted || generation != _callEventGeneration) return;
+    if (current != null) {
+      _onEvent(current);
+      return;
+    }
+    final state = await Native.currentCallState();
+    if (!mounted || generation != _callEventGeneration) return;
+    setState(() {
+      _liveCall = state == 'idle' ? null : {'phase': 'unknown'};
+      _callState = state;
+    });
+  }
+
   Future<void> _bootstrap() async {
-    await [Permission.phone, Permission.sms, Permission.notification].request();
     final saved = await Native.savedConfig();
-    if (_id.text.isEmpty) _id.text = saved['device_id'] ?? 'phone1';
-    if (_name.text.isEmpty) _name.text = saved['name'] ?? 'DialF Phone';
-    // Blank rather than a default if the native side ever fails to answer: the save path
-    // reads a blank key as "the UI never loaded it" and keeps the stored one.
-    if (_key.text.isEmpty) _key.text = saved['key'] ?? '';
-    if (_addr.text.isEmpty) _addr.text = saved['server'] ?? '';
-    _isDefaultDialer = await Native.isDefaultDialer();
+    _pairedComputer = saved['paired_computer'] ?? '';
+    _server = saved['server'] ?? '';
+    _serviceEnabled = await Native.isServiceEnabled();
     _wiredHeadset = await Native.getWiredHeadset();
-    _keepRunning = await Native.getKeepRunning();
-    _running = await Native.isServiceEnabled(); // reflect the actual service state
-    _appVersion = await Native.appVersion();
+    _callState = await Native.currentCallState();
+    if (_serviceEnabled && _conn == ConnState.stopped) {
+      _conn = ConnState.connecting; // 已启用未连接＝正在连接（不冒充已连接）
+    }
     if (mounted) setState(() {});
   }
 
   void _onEvent(Map<String, dynamic> e) {
     switch (e['type']) {
       case 'status':
-        _connected = e['connected'] == true;
-        if (_connected) _running = true; // connected implies the service is running
-        _server = e['server'] as String?;
-        _logLine(_connected ? 'connected ${_server ?? ''}' : 'disconnected');
+        final connected = e['connected'] == true;
+        setState(() {
+          _conn = connected
+              ? ConnState.connected
+              : (_serviceEnabled ? ConnState.error : ConnState.stopped);
+          _server = (e['server'] as String?) ?? _server;
+        });
         break;
       case 'call_state':
-        _logLine('call ${e['state']} ${e['number'] ?? ''}');
+        setState(() {
+          final s = e['state'] as String?;
+          _callState = (s == 'ended') ? 'idle' : 'active';
+        });
         break;
-      case 'sms':
-        _logLine('sms ${e['direction']} ${e['from'] ?? ''}');
-        break;
-      case 'dialer_role':
-        _isDefaultDialer = e['granted'] == true;
-        _logLine('dialer role: ${e['granted']}');
+      case 'ui_call':
+        _callEventGeneration++;
+        _endedTimer?.cancel();
+        setState(() => _liveCall = e);
+        if (e['phase'] == 'ended') {
+          _endedTimer = Timer(const Duration(seconds: 3), () async {
+            final state = await Native.currentCallState();
+            if (!mounted || _liveCall != e) return;
+            setState(() { _liveCall = null; _callState = state; });
+          });
+        }
         break;
     }
-    if (mounted) setState(() {});
   }
 
-  void _logLine(String m) {
-    final n = DateTime.now();
-    String two(int x) => x.toString().padLeft(2, '0');
-    final ts = '${two(n.hour)}:${two(n.minute)}:${two(n.second)}';
-    _log.insert(0, '$ts  $m');
-    if (_log.length > 50) _log.removeLast();
-  }
-
-  Future<void> _start() async {
-    await Native.saveConfig(
-      deviceId: _id.text.trim(),
-      name: _name.text.trim(),
-      key: _key.text,
-      server: _addr.text.trim(),
+  Future<void> _openSettings() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => SettingsPage(onChanged: _bootstrap)),
     );
-    await Native.startService();
-    setState(() => _running = true);
+    await _bootstrap();
   }
 
-  Future<void> _stop() async {
-    await Native.stopService();
-    setState(() {
-      _running = false;
-      _connected = false;
-    });
+  Future<void> _stopService() async {
+    // 停止服务的影响明示；通话中保护当前通话（仅提示，不强制挂断）
+    final callState = await Native.currentCallState();
+    if (!mounted) return;
+    final ok = await confirmStopService(context, callState);
+    if (ok == true) {
+      await Native.stopService();
+      setState(() {
+        _serviceEnabled = false;
+        _conn = ConnState.stopped;
+      });
+    }
   }
 
   @override
   void dispose() {
     _sub?.cancel();
-    _id.dispose();
-    _name.dispose();
-    _key.dispose();
-    _addr.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _endedTimer?.cancel();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final (icon, iconColor, title, subtitle) = switch (_conn) {
+      ConnState.connected => (
+          Icons.check_circle,
+          Colors.green,
+          '电脑已连接',
+          _pairedComputer.isNotEmpty ? _pairedComputer : _server,
+        ),
+      ConnState.connecting => (
+          Icons.sync,
+          Colors.blue,
+          '正在连接…',
+          _server.isNotEmpty ? _server : '自动发现中',
+        ),
+      ConnState.error => (
+          Icons.error_outline,
+          Colors.orange,
+          '连接异常',
+          '手机无法连接电脑：请检查两台设备在同一网络',
+        ),
+      ConnState.stopped => (
+          Icons.stop_circle_outlined,
+          Colors.grey,
+          '服务未启动',
+          '手机服务未运行，电脑无法使用本机电话',
+        ),
+    };
+    final callText = switch (_callState) {
+      'idle' => '空闲',
+      'active' => '通话中',
+      _ => '未知',
+    };
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_appVersion.isEmpty ? 'DialF Phone' : 'DialF Phone/$_appVersion'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          _statusCard(),
-          const SizedBox(height: 12),
-          _dialerCard(),
-          const SizedBox(height: 12),
-          _audioCard(),
-          const SizedBox(height: 12),
-          _keepRunningCard(),
-          const SizedBox(height: 12),
-          _configCard(),
-          const SizedBox(height: 12),
-          _buttons(),
-          const SizedBox(height: 12),
-          _logCard(),
-        ],
-      ),
-    );
-  }
-
-  Widget _statusCard() {
-    final (label, color) = _connected
-        ? ('Connected${_server != null ? " · $_server" : ""}', Colors.green)
-        : _running
-            ? ('Service running — discovering…', Colors.orange)
-            : ('Stopped', Colors.grey);
-    return Card(
-      child: ListTile(
-        leading: Icon(Icons.circle, color: color, size: 16),
-        title: Text(label),
-        subtitle: const Text('control plane runs in a background service (works locked)'),
-      ),
-    );
-  }
-
-  Widget _audioCard() {
-    return Card(
-      child: SwitchListTile(
-        secondary: Icon(
-          _wiredHeadset ? Icons.headset_mic : Icons.phone_in_talk,
-          color: _wiredHeadset ? Colors.green : Colors.grey,
+      appBar: AppBar(title: const Text('面试电话助手')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        if (_liveCall != null) ...[
+          ListTile(
+            leading: Icon(Icons.computer, color: iconColor),
+            title: Text(_conn == ConnState.connected ? '电脑已连接' : title),
+            subtitle: subtitle.isEmpty ? null : Text(subtitle),
+          ),
+          LiveCallCard(call: _liveCall!),
+        ] else
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(children: [
+              Icon(icon, size: 64, color: iconColor),
+              const SizedBox(height: 12),
+              Text(title,
+                  style: TextStyle(
+                      fontSize: 20, fontWeight: FontWeight.bold, color: iconColor)),
+              if (subtitle.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(subtitle, style: const TextStyle(color: Colors.grey)),
+              ],
+              const SizedBox(height: 4),
+              Text('手机状态：$callText',
+                  style: const TextStyle(color: Colors.grey)),
+            ]),
+          ),
         ),
-        title: const Text('Route calls to wired headset'),
-        subtitle: const Text('Use the USB sound-card bridge for call audio (default)'),
-        value: _wiredHeadset,
-        onChanged: (v) async {
-          await Native.setWiredHeadset(v);
-          setState(() => _wiredHeadset = v);
-        },
-      ),
-    );
-  }
-
-  Widget _keepRunningCard() {
-    return Card(
-      child: SwitchListTile(
-        secondary: Icon(
-          _keepRunning ? Icons.lock_clock : Icons.timer_off,
-          color: _keepRunning ? Colors.green : Colors.grey,
+        const SizedBox(height: 12),
+        ListTile(
+          leading: Icon(
+            _serviceEnabled ? Icons.play_circle : Icons.stop_circle_outlined,
+            color: _serviceEnabled ? Colors.green : Colors.grey,
+          ),
+          title: const Text('手机服务'),
+          subtitle: Text(_serviceEnabled ? '运行中' : '未启动'),
         ),
-        title: const Text('Keep app running'),
-        subtitle: const Text('Auto-restart on boot / power / network / swipe (default)'),
-        value: _keepRunning,
-        onChanged: (v) async {
-          await Native.setKeepRunning(v);
-          setState(() => _keepRunning = v);
-        },
-      ),
-    );
-  }
-
-  Widget _dialerCard() {
-    return Card(
-      child: ListTile(
-        leading: Icon(
-          _isDefaultDialer ? Icons.verified : Icons.warning_amber,
-          color: _isDefaultDialer ? Colors.green : Colors.orange,
+        ListTile(
+          leading: Icon(Icons.headset_mic,
+              color: _wiredHeadset ? Colors.green : Colors.grey),
+          title: const Text('音频路线'),
+          subtitle: Text(_wiredHeadset
+              ? '有线耳机（已设置）——实际路由在通话时生效'
+              : '手机听筒——实际路由在通话时生效'),
         ),
-        title: Text(_isDefaultDialer ? 'Default dialer ✓' : 'Not the default dialer'),
-        subtitle: const Text('Required to answer/place calls programmatically'),
-        trailing: TextButton(
-          onPressed: () async {
-            await Native.requestDialerRole();
-            await Future.delayed(const Duration(seconds: 1));
-            _isDefaultDialer = await Native.isDefaultDialer();
-            if (mounted) setState(() {});
-          },
-          child: const Text('Set'),
-        ),
-      ),
-    );
-  }
-
-  Widget _configCard() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          children: [
-            TextField(controller: _id, decoration: const InputDecoration(labelText: 'Device id')),
-            TextField(controller: _name, decoration: const InputDecoration(labelText: 'Device name')),
-            TextField(controller: _key, decoration: const InputDecoration(labelText: 'Shared key')),
-            TextField(
-              controller: _addr,
-              decoration: const InputDecoration(
-                labelText: 'dialfd address (optional, host:port)',
-                hintText: 'leave blank to auto-discover (mDNS)',
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buttons() {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
+        const SizedBox(height: 12),
         FilledButton.icon(
-          onPressed: _running ? null : _start,
-          icon: const Icon(Icons.play_arrow),
-          label: const Text('Start service'),
+          onPressed: _openSettings,
+          icon: const Icon(Icons.settings),
+          label: const Text('连接设置'),
         ),
+        const SizedBox(height: 8),
         OutlinedButton.icon(
-          onPressed: _running ? _stop : null,
-          icon: const Icon(Icons.stop),
-          label: const Text('Stop'),
+          onPressed: _serviceEnabled ? _stopService : null,
+          icon: const Icon(Icons.stop_circle_outlined),
+          label: const Text('停止服务'),
         ),
-      ],
-    );
-  }
-
-  Widget _logCard() {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Activity', style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            if (_log.isEmpty)
-              const Text('—', style: TextStyle(color: Colors.grey))
-            else
-              ..._log.take(30).map(
-                    (l) => Text(l, style: const TextStyle(fontSize: 12, fontFamily: 'monospace')),
-                  ),
-          ],
-        ),
-      ),
+        if (!_serviceEnabled) ...[
+          const SizedBox(height: 8),
+          FilledButton.tonalIcon(
+            onPressed: () async {
+              await Native.startService();
+              setState(() {
+                _serviceEnabled = true;
+                _conn = ConnState.connecting;
+              });
+            },
+            icon: const Icon(Icons.play_arrow),
+            label: const Text('启动服务'),
+          ),
+        ],
+      ]),
     );
   }
 }

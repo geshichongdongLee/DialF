@@ -43,8 +43,14 @@ class DialfInCallService : InCallService() {
     }
 
     override fun onCallAdded(call: Call) {
+        Dialf.noteUiInitial(call)
         val cb = object : Call.Callback() {
+            override fun onDetailsChanged(c: Call, details: Call.Details) {
+                Dialf.emitUiCall()
+            }
+
             override fun onStateChanged(c: Call, state: Int) {
+                Dialf.noteUiTransition(c, state)
                 Dialf.emitCallState(c)
                 // A call that rings after being added (some devices add it before RINGING): make
                 // sure the dialfd link is alive so the daemon hears it and can auto-answer.
@@ -93,6 +99,7 @@ class DialfInCallService : InCallService() {
 
     override fun onCallRemoved(call: Call) {
         callbacks.remove(call)?.let { call.unregisterCallback(it) }
+        val uiCallId = Dialf.idFor(call)
         // Ensure Dart sees the terminal state, then forget the mapping.
         Dialf.emit(
             mapOf(
@@ -104,5 +111,6 @@ class DialfInCallService : InCallService() {
             )
         )
         Dialf.forget(call)
+        Dialf.emitUiEnded(uiCallId)
     }
 }

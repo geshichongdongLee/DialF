@@ -1,12 +1,17 @@
 package build.agora.dialf_phone
 
+import android.Manifest
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.telecom.TelecomManager
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -24,6 +29,10 @@ class MainActivity : FlutterActivity() {
     private val methodChannel = "dialf/telecom"
     private val eventChannel = "dialf/events"
     private val reqRole = 4711
+    private val reqPhoneState = 4712
+
+    /** Pending reply for the async READ_PHONE_STATE runtime request (R2). */
+    private var pendingPhoneStateReply: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -36,6 +45,7 @@ class MainActivity : FlutterActivity() {
                     // live connection — the service usually connected before this subscription
                     // existed, and EventChannel doesn't replay past events.
                     Dialf.lastStatus?.let { events?.success(it) }
+                    Dialf.uiCallSnapshot()?.let { events?.success(it) }
                 }
                 override fun onCancel(arguments: Any?) {
                     Dialf.eventSink = null
@@ -77,6 +87,20 @@ class MainActivity : FlutterActivity() {
                             saveConfig(call)
                             result.success(null)
                         }
+                        // 扫码配对写入：原子替换 key/server 并记录配对电脑名；
+                        // commit 成功才允许上报保存回执（失败绝不假报成功）
+                        "applyPairedConfig" -> {
+                            val ok = applyPairedConfig(call)
+                            result.success(ok)
+                        }
+                        // 配对替换保护：无通话状态可证实时返回 unknown，调用方必须阻止替换
+                        "currentCallState" -> result.success(currentCallState())
+                        "currentUiCall" -> result.success(Dialf.uiCallSnapshot())
+                        // 通话状态不可证实时（如全新安装无权限），申请 READ_PHONE_STATE
+                        // 以获取系统级通话证据；拒绝则如实保持 unknown
+                        "requestPhoneStatePermission" -> requestPhoneStatePermission(result)
+                        // 配对写入后的可观察重连（R4）：按真实服务/通话状态驱动
+                        "reconnectAfterPairing" -> result.success(ConnForegroundService.reconnectAfterPairing())
                         "startService" -> {
                             setEnabled(true)
                             ContextCompat.startForegroundService(this, serviceIntent())
@@ -144,6 +168,7 @@ class MainActivity : FlutterActivity() {
             "name" to name,
             "key" to (p.getString("key", null)?.takeIf { it.isNotBlank() } ?: PhoneConfig.DEFAULT_KEY),
             "server" to (p.getString("server", null) ?: ""),
+            "paired_computer" to (p.getString("paired_computer", null) ?: ""),
         )
     }
 
@@ -180,6 +205,93 @@ class MainActivity : FlutterActivity() {
 
     private fun setEnabled(enabled: Boolean) {
         prefs().edit().putBoolean("enabled", enabled).apply()
+    }
+
+    /** 扫码配对：只替换 key/server（设备 id/name 保持不变），并记录配对电脑名。
+     * 写入边界原子再校验（R3）：通话状态此刻不可证实为空闲时拒绝写入——
+     * 返回 "saved" | "invalid_key" | "blocked_call" | "commit_failed"，
+     * 只有 "saved" 才允许上报保存回执。 */
+    private fun applyPairedConfig(call: io.flutter.plugin.common.MethodCall): String {
+        val key = call.argument<String>("key")?.trim().orEmpty()
+        if (!PhoneConfig.isValidPairedKey(key)) return "invalid_key"
+        if (currentCallState() != CallState.IDLE) return "blocked_call"
+        val server = call.argument<String>("server") ?: ""
+        val computer = call.argument<String>("computer_name") ?: ""
+        val ok = prefs().edit()
+            .putString("key", key)
+            .putString("server", server)
+            .putString("paired_computer", computer)
+            .commit()
+        return if (ok) "saved" else "commit_failed"
+    }
+
+    /** 当前通话状态（统一契约 idle/active/unknown，见 [CallState.decide]）：
+     * 证据链＝本进程 InCallService 通话表 → AudioManager 模式 →
+     * 默认拨号+InCallService 已绑定（空表才可信）→ READ_PHONE_STATE 的
+     * TelecomManager.isInCall()。偏好开关与空表本身都不是证据。 */
+    private fun currentCallState(): String {
+        val audioNonNormal = try {
+            val am = getSystemService(AudioManager::class.java)
+            am != null && am.mode != AudioManager.MODE_NORMAL
+        } catch (_: Exception) {
+            false
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.READ_PHONE_STATE,
+        ) == PackageManager.PERMISSION_GRANTED
+        val systemInCall: Boolean? = if (granted) {
+            try {
+                getSystemService(TelecomManager::class.java)?.isInCall
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+        return CallState.decide(
+            hasTrackedCall = Dialf.hasActiveCall(),
+            audioModeNonNormal = audioNonNormal,
+            dialerAndInCallBound = Telecom.isDefaultDialer(this) &&
+                DialfInCallService.instance != null,
+            phoneStateGranted = granted,
+            systemInCall = systemInCall,
+        )
+    }
+
+    /** 请求 READ_PHONE_STATE 运行时权限（配对保护用）；拒绝/失败返回 false。 */
+    private fun requestPhoneStatePermission(result: MethodChannel.Result) {
+        if (ContextCompat.checkSelfPermission(
+                this, Manifest.permission.READ_PHONE_STATE,
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(true)
+            return
+        }
+        pendingPhoneStateReply = result
+        try {
+            ActivityCompat.requestPermissions(
+                this, arrayOf(Manifest.permission.READ_PHONE_STATE), reqPhoneState,
+            )
+        } catch (_: Exception) {
+            pendingPhoneStateReply = null
+            result.success(false)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqPhoneState) {
+            val reply = pendingPhoneStateReply
+            pendingPhoneStateReply = null
+            reply?.success(
+                grantResults.isNotEmpty() &&
+                    grantResults[0] == PackageManager.PERMISSION_GRANTED
+            )
+        }
     }
 
     /** "<versionName>(<versionCode>)" for the title, e.g. "0.1.18(123)". */

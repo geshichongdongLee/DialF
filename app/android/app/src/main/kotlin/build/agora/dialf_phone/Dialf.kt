@@ -2,6 +2,7 @@ package build.agora.dialf_phone
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.telecom.Call
 import io.flutter.plugin.common.EventChannel
 
@@ -30,6 +31,7 @@ object Dialf {
     private var seq = 1
     private val idToCall = HashMap<String, Call>()
     private val callToId = HashMap<Call, String>()
+    private val uiClock = UiCallClock<Call>()
 
     @Synchronized
     fun idFor(call: Call): String {
@@ -42,6 +44,7 @@ object Dialf {
 
     @Synchronized
     fun forget(call: Call) {
+        uiClock.forget(call)
         val id = callToId.remove(call)
         if (id != null) idToCall.remove(id)
     }
@@ -56,6 +59,55 @@ object Dialf {
     @Synchronized
     fun ringingCall(): Call? =
         idToCall.values.firstOrNull { it.state == Call.STATE_RINGING }
+
+    /** 是否存在进行中的通话（配对替换保护用；映射 DialF 内部通话表）。 */
+    @Synchronized
+    fun hasActiveCall(): Boolean = idToCall.isNotEmpty()
+
+    /** UI-only data: never send phone numbers or timing through the daemon protocol. */
+    @Synchronized
+    fun uiCallSnapshot(): Map<String, Any?>? {
+        if (idToCall.isEmpty()) return null
+        if (idToCall.size != 1) return mapOf("type" to "ui_call", "phase" to "unknown")
+        val (id, call) = idToCall.entries.first()
+        val phase = when (call.state) {
+            Call.STATE_DIALING, Call.STATE_CONNECTING -> "dialing"
+            Call.STATE_RINGING -> "ringing"
+            Call.STATE_ACTIVE -> "active"
+            Call.STATE_HOLDING -> "holding"
+            Call.STATE_DISCONNECTING -> "ending"
+            Call.STATE_DISCONNECTED -> "ended"
+            else -> "unknown"
+        }
+        val direction = when (call.details?.callDirection) {
+            Call.Details.DIRECTION_OUTGOING -> "out"
+            Call.Details.DIRECTION_INCOMING -> "in"
+            else -> "unknown"
+        }
+        return mapOf("type" to "ui_call", "call_id" to id, "phase" to phase,
+            "direction" to direction, "number" to call.details?.handle?.schemeSpecificPart,
+            "elapsed_ms" to uiClock.elapsed(call, SystemClock.elapsedRealtime()))
+    }
+
+    @Synchronized
+    fun noteUiInitial(call: Call) {
+        uiClock.initial(call, call.state == Call.STATE_ACTIVE || call.state == Call.STATE_HOLDING)
+    }
+
+    @Synchronized
+    fun noteUiTransition(call: Call, state: Int) {
+        if (state == Call.STATE_ACTIVE) uiClock.active(call, SystemClock.elapsedRealtime())
+    }
+
+    fun emitUiCall() {
+        val snapshot = uiCallSnapshot() ?: return
+        main.post { eventSink?.success(snapshot) }
+    }
+
+    fun emitUiEnded(id: String) {
+        val snapshot = uiCallSnapshot() ?: mapOf("type" to "ui_call", "call_id" to id, "phase" to "ended")
+        main.post { eventSink?.success(snapshot) }
+    }
 
     /** Emit an event to the Dart UI (if alive) and the headless service (if running). */
     fun emit(event: Map<String, Any?>) {
@@ -90,5 +142,6 @@ object Dialf {
                 "direction" to direction,
             )
         )
+        emitUiCall()
     }
 }

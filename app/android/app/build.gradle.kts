@@ -15,7 +15,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "build.agora.dialf_phone"
+        applicationId = "com.mozhensoft.interviewrobot.dialf"
         // minSdk 29: RoleManager.ROLE_DIALER (default-dialer flow) is API 29+.
         minSdk = 29
         targetSdk = flutter.targetSdkVersion

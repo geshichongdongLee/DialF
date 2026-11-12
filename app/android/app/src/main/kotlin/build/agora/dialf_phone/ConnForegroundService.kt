@@ -87,6 +87,15 @@ class ConnForegroundService : Service() {
         fun onIncomingCall() {
             instance?.handleIncomingCall()
         }
+
+        /** 配对写入后的可观察重连（R4）。返回语义（UI 按真实值展示，不假称已连接）：
+         *  - "reconnecting"：已驱动按新配置重连，结果以 status 事件/通知为准
+         *  - "deferred_call"：有通话进行中，不拆链不中断；断线重连与下次启动自会读取新配置
+         *  - "not_running"：服务未运行，无需重连；启动服务后按新配置连接 */
+        fun reconnectAfterPairing(): String {
+            val svc = instance ?: return "not_running"
+            return svc.reconnectForPairedConfig()
+        }
     }
 
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -538,6 +547,13 @@ class ConnForegroundService : Service() {
     /** URL of the socket we opened but haven't seen a handshake for yet. */
     @Volatile private var connecting: String? = null
 
+    /** URL of the socket that completed a handshake (cleared on drop) — lets the
+     *  post-pairing reconnect tell "already on the new address" from "still on the old". */
+    @Volatile private var currentUrl: String? = null
+
+    /** Shared key the live socket greeted with — pairs with [currentUrl] for the same purpose. */
+    @Volatile private var currentKey: String? = null
+
     private fun scheduleReconnect() {
         if (!running) return
         reconnectRunnable?.let { main.removeCallbacks(it) }
@@ -569,6 +585,7 @@ class ConnForegroundService : Service() {
                 .put("caps", org.json.JSONArray(listOf("call", "sms")))
                 .put("app_version", appVersion)
                 .put("instance_id", INSTANCE_ID)
+            currentKey = prefs.getString("key", PhoneConfig.DEFAULT_KEY)
             webSocket.send(hello.toString())
             // Fresh connection: assume alive now; re-learn whether this daemon acks heartbeats.
             lastDaemonResponseMs = System.currentTimeMillis()
@@ -586,6 +603,7 @@ class ConnForegroundService : Service() {
             notify("Connected · $url")
             Log.i(TAG, "connected to $url")
             connecting = null
+            currentUrl = url
             daemons.markReachable(url)
             Dialf.emit(mapOf("type" to "status", "connected" to true, "server" to url))
             // Re-report the current call (any state) so the freshly-registered daemon has accurate
@@ -638,6 +656,8 @@ class ConnForegroundService : Service() {
         // attempt while a working daemon sits untried.
         val neverOpened = connecting
         connecting = null
+        currentUrl = null
+        currentKey = null
         main.post {
             if (neverOpened != null) {
                 Log.i(TAG, "$neverOpened never completed a handshake — trying another daemon")
@@ -665,6 +685,39 @@ class ConnForegroundService : Service() {
         reconnectDelayMs = MIN_RECONNECT_MS
         reconnectRunnable?.let { main.removeCallbacks(it) }
         connectOrDiscover()
+    }
+
+    /** 配对写入后的重连驱动（R4）。只比较实时链路与刚写入的配置：地址或密钥变了才拆链，
+     * 已在新配置上则不折腾。通话保护：排队执行瞬间重查，有通话绝不拆链。
+     * 返回值由 UI 如实转述（不假称已连接）：reconnecting / deferred_call /
+     * not_running / already_connected / invalid_server。 */
+    private fun reconnectForPairedConfig(): String {
+        if (Dialf.hasActiveCall()) return "deferred_call"
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val server = prefs.getString("server", "")?.trim().orEmpty()
+        val key = prefs.getString("key", PhoneConfig.DEFAULT_KEY)
+        val drive = {
+            main.post {
+                if (Dialf.hasActiveCall()) return@post // 执行瞬间重查
+                Log.i(TAG, "paired config -> observable reconnect")
+                forceReconnect()
+            }
+            Unit
+        }
+        if (server.contains(":")) {
+            val parts = server.split(":")
+            val target = wsUrl(parts[0], parts.getOrNull(1)?.toIntOrNull() ?: 8765)
+                ?: return "invalid_server"
+            if (currentUrl == target && currentKey == key) return "already_connected"
+            drive()
+            return "reconnecting"
+        }
+        // mDNS 发现模式：无链路立即按新配置连；有链路且密钥未变则已是新配置
+        if (ws == null || currentKey != key) {
+            drive()
+            return "reconnecting"
+        }
+        return "already_connected"
     }
 
     /** On wake, make sure the dialfd link is genuinely alive. A socket that went half-open while

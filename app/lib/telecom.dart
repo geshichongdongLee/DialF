@@ -68,6 +68,42 @@ class Native {
         'server': server,
       });
 
+  /// 扫码配对写入：原子替换 key/server 并记录配对电脑名。原生写入边界
+  /// 再次校验通话状态；返回 "saved" | "invalid_key" | "blocked_call" |
+  /// "commit_failed"——只有 "saved" 才允许向电脑上报保存回执。
+  static Future<String> applyPairedConfig({
+    required String key,
+    required String server,
+    required String computerName,
+  }) async =>
+      (await _m.invokeMethod<String>('applyPairedConfig', {
+        'key': key,
+        'server': server,
+        'computer_name': computerName,
+      })) ??
+      'commit_failed';
+
+  /// 当前通话状态：idle/active/unknown（统一契约）。unknown＝无独立可证实
+  /// 证据（如全新安装无权限）；配对替换必须按未知阻止（保护当前通话）。
+  static Future<String> currentCallState() async =>
+      (await _m.invokeMethod<String>('currentCallState')) ?? 'unknown';
+
+  static Future<Map<String, dynamic>?> currentUiCall() async {
+    final value = await _m.invokeMethod<Map>('currentUiCall');
+    return value == null ? null : Map<String, dynamic>.from(value);
+  }
+
+  /// 请求 READ_PHONE_STATE 运行时权限，以获取系统级通话证据；
+  /// 返回是否已授权（拒绝时通话状态如实保持 unknown）。
+  static Future<bool> requestPhoneStatePermission() async =>
+      (await _m.invokeMethod<bool>('requestPhoneStatePermission')) ?? false;
+
+  /// 配对写入后的可观察重连。返回 "reconnecting" | "deferred_call" |
+  /// "not_running" | "already_connected" | "invalid_server"——UI 按真实值
+  /// 转述，绝不假称已连接；重连结果以首页 status 事件为准。
+  static Future<String> reconnectAfterPairing() async =>
+      (await _m.invokeMethod<String>('reconnectAfterPairing')) ?? 'not_running';
+
   /// Start the headless control-plane service (auto-discovers dialfd, runs locked).
   static Future<void> startService() => _m.invokeMethod('startService');
 

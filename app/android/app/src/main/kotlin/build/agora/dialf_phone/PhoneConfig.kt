@@ -21,4 +21,13 @@ object PhoneConfig {
         if (wanted.isNotEmpty()) return wanted
         return saved?.takeIf { it.isNotBlank() } ?: DEFAULT_KEY
     }
+
+    /**
+     * 扫码配对密钥的形状校验：非空、去首尾、不超过既有上限。纯规则（JVM 可测），
+     * MainActivity.applyPairedConfig 用它拒绝无效写入——无效绝不落盘。
+     */
+    fun isValidPairedKey(key: String?): Boolean {
+        val k = key?.trim().orEmpty()
+        return k.isNotEmpty() && k.length <= 128
+    }
 }
