@@ -139,14 +139,12 @@ class ConnForegroundService : Service() {
     private val adbSettingObserver = object : ContentObserver(main) {
         override fun onChange(selfChange: Boolean) = refreshAdb()
     }
-    // Held whenever the phone is on external power, to keep the CPU out of deep sleep so the
-    // heartbeat keeps flowing and the daemon can place calls / send SMS the moment it's docked.
-    // Released the instant it's unplugged, so it never costs battery in normal use. PARTIAL = CPU
-    // only; the screen stays off.
+    // Held while the user enables the foreground service, including on battery.
+    // PARTIAL keeps the CPU available; the screen stays off. Released on service stop.
     private var wakeLock: PowerManager.WakeLock? = null
     // A separate, short, self-releasing CPU wake lock held only around an inbound ring — so the
-    // link can be rebuilt and the call reported even on battery (when the power-gated `wakeLock`
-    // above isn't held). Independent of power state; times out via acquire(RING_WAKE_MS).
+    // link can be rebuilt and the call reported even if the normal service isn't running.
+    // Independent of power state; times out via acquire(RING_WAKE_MS).
     private var ringWakeLock: PowerManager.WakeLock? = null
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -180,37 +178,23 @@ class ConnForegroundService : Service() {
     private fun isCharging() =
         getSystemService(BatteryManager::class.java)?.isCharging == true
 
-    /** True when the phone is on any external power source (AC/USB/wireless). NOT the same as
-     *  isCharging(), which goes false once the battery is full or held at a charge limit (e.g. an
-     *  80% cap) — at which point the phone is still powered but not "charging". We gate the wake
-     *  lock on this so a plugged-in-but-full phone still stays awake. */
-    private fun isPluggedIn(): Boolean {
-        val batt = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val plugged = batt?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
-        return plugged != 0
-    }
-
-    /** Acquire a CPU-only wake lock whenever the phone is on external power; release it otherwise.
-     *  Keeping the phone out of Doze while docked means the heartbeat never stalls and the daemon
-     *  stays able to operate the phone on demand (it can't wake a sleeping phone otherwise). Off
-     *  power we release immediately so the phone Dozes normally — no drain. Gated on plugged-in,
-     *  not isCharging(), so a full / charge-limited phone still stays awake. Idempotent; safe on
-     *  any power/lifecycle change. */
+    /** Keep CPU awake while the user enables this service; stop/destroy releases it.
+     * Vendor network restrictions can still interrupt the socket, so reconnect remains active. */
     private fun updateWakeLock() {
-        if (running && isPluggedIn()) {
+        if (running) {
             if (wakeLock == null) {
                 wakeLock = getSystemService(PowerManager::class.java)
-                    ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DialF:powered")
+                    ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DialF:service")
                     ?.apply {
                         setReferenceCounted(false)
                         acquire()
                     }
-                Log.i(TAG, "on power -> wake lock held (CPU awake, screen off)")
+                Log.i(TAG, "service enabled -> wake lock held (CPU awake, screen off)")
             }
         } else {
             wakeLock?.let {
                 if (it.isHeld) it.release()
-                Log.i(TAG, "unplugged/stopped -> wake lock released")
+                Log.i(TAG, "service stopped -> wake lock released")
             }
             wakeLock = null
         }
@@ -316,7 +300,7 @@ class ConnForegroundService : Service() {
             reconnectDelayMs = MIN_RECONNECT_MS
             connectOrDiscover()
         }
-        updateWakeLock() // hold the lock now if we're already plugged in
+        updateWakeLock() // active only while the foreground service is enabled
         KeepAliveReceiver.schedule(this)
         return START_STICKY
     }
