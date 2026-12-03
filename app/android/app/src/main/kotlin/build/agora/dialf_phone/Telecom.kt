@@ -9,6 +9,7 @@ import android.os.Looper
 import android.provider.CallLog
 import android.provider.Telephony
 import android.telecom.TelecomManager
+import android.telecom.PhoneAccount
 import android.telecom.VideoProfile
 import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
@@ -35,7 +36,22 @@ object Telecom {
         val tm = ctx.getSystemService(TelecomManager::class.java) ?: return
         val extras = Bundle()
         if (simSubId != null) {
-            val handle = tm.callCapablePhoneAccounts.firstOrNull { it.id == simSubId.toString() }
+            val accounts = tm.callCapablePhoneAccounts.filter {
+                tm.getPhoneAccount(it)?.hasCapabilities(PhoneAccount.CAPABILITY_SIM_SUBSCRIPTION) == true
+            }
+            val subs = ctx.getSystemService(SubscriptionManager::class.java)
+                ?.activeSubscriptionInfoList?.map { it.subscriptionId } ?: emptyList()
+            val telephony = ctx.getSystemService(TelephonyManager::class.java)
+            val choices = accounts.map { account ->
+                val mapped = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && telephony != null) {
+                    try {
+                        telephony.getSubscriptionId(account).takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                    } catch (_: SecurityException) { null }
+                } else null
+                account.id to mapped
+            }
+            val accountId = SimAccountResolver.select(simSubId, subs, choices)
+            val handle = accounts.singleOrNull { it.id == accountId }
                 ?: throw IllegalArgumentException("no SIM with subscription id $simSubId")
             extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
         }
