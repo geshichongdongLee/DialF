@@ -259,7 +259,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('面试准备', style: Theme.of(context).textTheme.titleMedium),
+              Row(children: [
+                Expanded(child: Text('面试准备', style: Theme.of(context).textTheme.titleMedium)),
+                TextButton.icon(onPressed: _bootstrap, icon: const Icon(Icons.refresh, size: 18),
+                    label: const Text('刷新')),
+              ]),
               const SizedBox(height: 10),
               Text(_serviceEnabled ? '手机服务 · 已启用' : '手机服务 · 未启用'),
               const SizedBox(height: 6),
@@ -271,14 +275,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               const SizedBox(height: 4),
               Text(_wiredHeadset ? '已选择有线路线；实际通话音频需测试' : '已选择手机听筒；实际路线需通话时确认',
                   style: Theme.of(context).textTheme.bodySmall),
-              TextButton(onPressed: _bootstrap, child: const Text('刷新设备状态')),
-              if (!_serviceEnabled) ...[
-                const SizedBox(height: 12),
-                FilledButton.icon(onPressed: () async {
-                  await Native.startService();
-                  if (mounted) setState(() { _serviceEnabled = true; _conn = ConnState.connecting; });
-                }, icon: const Icon(Icons.play_arrow), label: const Text('启动服务')),
-              ] else if (_conn == ConnState.error) ...[
+              if (_serviceEnabled && _conn == ConnState.error) ...[
                 const SizedBox(height: 8),
                 TextButton(onPressed: _retryConnection, child: const Text('重新连接')),
                 TextButton(onPressed: _openSettings, child: const Text('检查连接设置或重新扫码')),
@@ -287,13 +284,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: _openSettings,
-          icon: const Icon(Icons.settings),
-          label: const Text('连接设置'),
-        ),
-        TextButton.icon(onPressed: _openGuide,
-            icon: const Icon(Icons.checklist), label: const Text('配置引导')),
+        if (!_serviceEnabled && _liveCall == null) ...[
+          SizedBox(width: double.infinity, child: FilledButton.icon(
+            onPressed: () async {
+              await Native.startService();
+              if (mounted) setState(() { _serviceEnabled = true; _conn = ConnState.connecting; });
+            }, icon: const Icon(Icons.play_arrow), label: const Text('启动服务'))),
+          const SizedBox(height: 10),
+        ],
+        Row(children: [
+          Expanded(child: OutlinedButton.icon(onPressed: _openSettings,
+              icon: const Icon(Icons.settings_outlined), label: const Text('连接设置'))),
+          const SizedBox(width: 10),
+          Expanded(child: OutlinedButton.icon(onPressed: _openGuide,
+              icon: const Icon(Icons.checklist), label: const Text('配置引导'))),
+        ]),
         if (_serviceEnabled) TextButton.icon(onPressed: _stopService,
             icon: const Icon(Icons.stop_circle_outlined), label: const Text('停止服务')),
 
