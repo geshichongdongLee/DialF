@@ -16,7 +16,7 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver {
   final _id = TextEditingController();
   final _name = TextEditingController();
   final _key = TextEditingController();
@@ -34,7 +34,19 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _bootstrap();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshDialer();
+  }
+
+  Future<void> _refreshDialer() async {
+    final value = await Native.isDefaultDialer();
+    if (mounted) setState(() => _isDefaultDialer = value);
+    widget.onChanged();
   }
 
   Future<void> _bootstrap() async {
@@ -96,6 +108,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _id.dispose();
     _name.dispose();
     _key.dispose();
@@ -168,19 +181,23 @@ class _SettingsPageState extends State<SettingsPage> {
                   color: _isDefaultDialer ? Colors.green : Colors.orange,
                 ),
                 title: Text(_isDefaultDialer ? '默认拨号角色已授予' : '未授予默认拨号角色'),
-                subtitle: const Text('接听/拨打电话所需；点右侧去系统设置'),
+                subtitle: const Text('电话能力需要默认拨号权限，可在系统设置中更换'),
                 trailing: TextButton(
                   onPressed: () async {
-                    await Native.requestDialerRole();
-                    await Future.delayed(const Duration(seconds: 1));
-                    final v = await Native.isDefaultDialer();
-                    if (mounted) setState(() => _isDefaultDialer = v);
+                    if (_isDefaultDialer) {
+                      await Native.openDefaultAppsSettings();
+                    } else {
+                      await Native.requestDialerRole();
+                    }
                   },
-                  child: const Text('设置'),
+                  child: Text(_isDefaultDialer ? '更换' : '去设置'),
                 ),
               ),
               const Divider(),
-              Padding(
+              ExpansionTile(
+                title: const Text('高级设置'),
+                subtitle: const Text('设备信息、电脑地址和共享密钥'),
+                children: [Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Column(children: [
                   TextField(
@@ -221,7 +238,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   const SizedBox(height: 8),
                   FilledButton(
                       onPressed: _saveManual, child: const Text('保存')),
-                ]),
+                ])),
+                ],
               ),
             ]),
     );

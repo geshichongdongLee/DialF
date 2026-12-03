@@ -39,7 +39,9 @@ void main() {
     expect(find.text('服务未启动'), findsOneWidget);
     expect(find.text('手机服务'), findsOneWidget);
     expect(find.text('音频路线'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('连接设置'), 250);
     expect(find.text('连接设置'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('停止服务'), 250);
     expect(find.text('停止服务'), findsOneWidget);
   });
 }

@@ -15,6 +15,8 @@ void main() {
 
   late Map<String, String> stored;
   late List<Map<dynamic, dynamic>> saves;
+  late bool defaultDialer;
+  late List<String> roleActions;
 
   void mockNative() {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -26,6 +28,11 @@ void main() {
           saves.add(call.arguments as Map);
           return null;
         case 'isDefaultDialer':
+          return defaultDialer;
+        case 'openDefaultAppsSettings':
+        case 'requestDialerRole':
+          roleActions.add(call.method);
+          return null;
         case 'isServiceEnabled':
           return false;
         case 'getWiredHeadset':
@@ -39,6 +46,8 @@ void main() {
 
   setUp(() {
     saves = [];
+    defaultDialer = false;
+    roleActions = [];
     stored = {
       'device_id': 'pixel-9-pro-4827',
       'name': 'Pixel 9 Pro',
@@ -55,10 +64,27 @@ void main() {
     await tester.pumpWidget(
         MaterialApp(home: SettingsPage(onChanged: () {})));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('高级设置'));
+    await tester.pumpAndSettle();
   }
 
   TextField keyField(WidgetTester tester) =>
       tester.widget<TextField>(find.byType(TextField).at(3)); // id/name/addr/key
+
+  testWidgets('默认拨号已授予后仍可打开系统设置更换', (tester) async {
+    defaultDialer = true;
+    await openSettings(tester);
+    await tester.tap(find.text('更换'));
+    await tester.pump();
+    expect(roleActions, ['openDefaultAppsSettings']);
+    defaultDialer = false;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('未授予默认拨号角色'), findsOneWidget);
+    await tester.tap(find.text('去设置'));
+    await tester.pump();
+    expect(roleActions.last, 'requestDialerRole');
+  });
 
   testWidgets('配对电脑与遮蔽密钥输入；已保存地址可见', (tester) async {
     await openSettings(tester);

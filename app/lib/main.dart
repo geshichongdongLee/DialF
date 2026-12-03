@@ -39,6 +39,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   String _server = '';
   bool _serviceEnabled = false;
   bool _wiredHeadset = true;
+  bool? _defaultDialer;
   String _callState = 'unknown'; // idle/active/unknown（读不到按未知）
   String _pairedComputer = '';
   StreamSubscription<Map<String, dynamic>>? _sub;
@@ -56,7 +57,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_syncUiCall());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_syncUiCall());
+      unawaited(_bootstrap());
+    }
   }
 
   Future<void> _syncUiCall() async {
@@ -81,6 +85,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _server = saved['server'] ?? '';
     _serviceEnabled = await Native.isServiceEnabled();
     _wiredHeadset = await Native.getWiredHeadset();
+    _defaultDialer = await Native.isDefaultDialer();
     _callState = await Native.currentCallState();
     if (_serviceEnabled && _conn == ConnState.stopped) {
       _conn = ConnState.connecting; // 已启用未连接＝正在连接（不冒充已连接）
@@ -213,6 +218,25 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: 12),
+        if (_liveCall == null) Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(_conn == ConnState.connected && _defaultDialer == true
+                  ? '连接和拨号权限已就绪'
+                  : '面试准备检查',
+                  style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 8),
+              Text(_conn == ConnState.connected ? '✓ 电脑已连接' : '○ 电脑尚未连接'),
+              Text(_serviceEnabled ? '✓ 已启用手机服务' : '○ 请启动手机服务'),
+              Text(_defaultDialer == null ? '○ 正在检查拨号权限' :
+                  _defaultDialer! ? '✓ 默认拨号权限已授予' : '○ 请设置默认拨号应用'),
+              const Text('○ 音频实际路线需在通话时确认'),
+              if (!_serviceEnabled || _defaultDialer != true || _conn != ConnState.connected)
+                TextButton(onPressed: _openSettings, child: const Text('检查连接和权限')),
+            ]),
+          ),
+        ),
         ListTile(
           leading: Icon(
             _serviceEnabled ? Icons.play_circle : Icons.stop_circle_outlined,

@@ -54,6 +54,9 @@ class Native {
 
   static Future<void> requestDialerRole() => _m.invokeMethod('requestDialerRole');
 
+  static Future<void> openDefaultAppsSettings() =>
+      _m.invokeMethod('openDefaultAppsSettings');
+
   /// Persist the service config (device id / name / shared key / optional host:port).
   static Future<void> saveConfig({
     required String deviceId,

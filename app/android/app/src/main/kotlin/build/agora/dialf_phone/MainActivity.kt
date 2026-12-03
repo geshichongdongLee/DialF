@@ -83,6 +83,15 @@ class MainActivity : FlutterActivity() {
                             requestDialerRole()
                             result.success(null)
                         }
+                        "openDefaultAppsSettings" -> {
+                            val intent = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+                            try {
+                                startActivity(intent)
+                            } catch (_: android.content.ActivityNotFoundException) {
+                                startActivity(Intent(Settings.ACTION_SETTINGS))
+                            }
+                            result.success(null)
+                        }
                         "saveConfig" -> {
                             saveConfig(call)
                             result.success(null)
