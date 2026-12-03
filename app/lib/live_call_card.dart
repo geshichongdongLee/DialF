@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'telecom.dart';
 
 /// 本地 UI 展示；号码与计时仅存在于当前界面，不写日志或持久化。
 class LiveCallCard extends StatefulWidget {
@@ -17,6 +18,8 @@ class _LiveCallCardState extends State<LiveCallCard>
   Timer? _timer;
   Stopwatch? _clock;
   int? _baseMillis;
+  bool _hangupPending = false;
+  Timer? _hangupTimer;
 
   @override
   void initState() {
@@ -35,6 +38,11 @@ class _LiveCallCardState extends State<LiveCallCard>
   void didUpdateWidget(covariant LiveCallCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.call != widget.call) {
+      if (oldWidget.call['call_id'] != widget.call['call_id']) {
+        _hangupTimer?.cancel();
+        _hangupPending = false;
+      }
+      if (widget.call['phase'] == 'ended') _hangupTimer?.cancel();
       _resetClock();
       _updateAnimation();
     }
@@ -53,6 +61,31 @@ class _LiveCallCardState extends State<LiveCallCard>
     }
   }
 
+  Future<void> _hangup(String callId) async {
+    setState(() => _hangupPending = true);
+    String result;
+    try { result = await Native.hangupUiCall(callId); } catch (_) { result = 'failed'; }
+    if (!mounted || widget.call['call_id'] != callId) return;
+    if (!['dialing', 'ringing', 'active', 'holding'].contains(widget.call['phase'])) {
+      setState(() => _hangupPending = false);
+      return;
+    }
+    if (result != 'requested') {
+      setState(() => _hangupPending = false);
+      final message = result == 'stale' ? '通话状态已变化，请查看手机当前状态' : '挂断请求失败，请重试';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+      return;
+    }
+    _hangupTimer?.cancel();
+    _hangupTimer = Timer(const Duration(seconds: 8), () {
+      if (!mounted || widget.call['call_id'] != callId) return;
+      setState(() => _hangupPending = false);
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(const SnackBar(content: Text('尚未收到结束状态，请检查手机通话')));
+    });
+  }
+
   void _updateAnimation() {
     if (['dialing', 'ringing', 'active'].contains(widget.call['phase']) &&
         !MediaQuery.disableAnimationsOf(context)) {
@@ -65,6 +98,7 @@ class _LiveCallCardState extends State<LiveCallCard>
   @override
   void dispose() {
     _timer?.cancel();
+    _hangupTimer?.cancel();
     _clock?.stop();
     _pulse.dispose();
     super.dispose();
@@ -94,6 +128,9 @@ class _LiveCallCardState extends State<LiveCallCard>
       _ => '通话状态确认中',
     };
     final number = widget.call['number'] as String?;
+    final callId = widget.call['call_id'] as String?;
+    final canHangup = callId != null && callId.isNotEmpty &&
+        ['dialing', 'ringing', 'active', 'holding'].contains(phase);
     final subtitle = (phase == 'dialing' || phase == 'ringing') && outgoing
         ? '等待对方接听'
         : phase == 'unknown' ? '请查看手机电话状态' : '';
@@ -134,6 +171,16 @@ class _LiveCallCardState extends State<LiveCallCard>
             const SizedBox(height: 12),
             Text(elapsed == null ? '计时暂不可用' : _duration(elapsed),
                 style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: Color(0xff2165c5))),
+          ],
+          if (canHangup) ...[
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xffc63838),
+                  foregroundColor: Colors.white),
+              onPressed: _hangupPending ? null : () => _hangup(callId),
+              icon: const Icon(Icons.call_end),
+              label: Text(_hangupPending ? '正在挂断…' : '挂断电话'),
+            ),
           ],
         ]),
       ),

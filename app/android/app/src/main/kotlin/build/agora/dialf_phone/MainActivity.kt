@@ -122,6 +122,8 @@ class MainActivity : FlutterActivity() {
                         // 配对替换保护：无通话状态可证实时返回 unknown，调用方必须阻止替换
                         "currentCallState" -> result.success(currentCallState())
                         "currentUiCall" -> result.success(Dialf.uiCallSnapshot())
+                        "hangupUiCall" -> result.success(
+                            Dialf.requestUiHangup(call.argument<String>("call_id") ?: ""))
                         // 通话状态不可证实时（如全新安装无权限），申请 READ_PHONE_STATE
                         // 以获取系统级通话证据；拒绝则如实保持 unknown
                         "requestPhoneStatePermission" -> requestPhoneStatePermission(result)

@@ -64,6 +64,20 @@ object Dialf {
     @Synchronized
     fun hasActiveCall(): Boolean = idToCall.isNotEmpty()
 
+    /** UI 操作只允许唯一且身份完全匹配的通话，不能回退到其他通话。 */
+    @Synchronized
+    fun requestUiHangup(id: String): String {
+        val call = selectUiHangup(idToCall, id) ?: return "stale"
+        if (call.state !in setOf(Call.STATE_DIALING, Call.STATE_CONNECTING,
+                Call.STATE_RINGING, Call.STATE_ACTIVE, Call.STATE_HOLDING)) return "stale"
+        return try {
+            call.disconnect()
+            "requested"
+        } catch (_: Exception) {
+            "failed"
+        }
+    }
+
     /** UI-only data: never send phone numbers or timing through the daemon protocol. */
     @Synchronized
     fun uiCallSnapshot(): Map<String, Any?>? {

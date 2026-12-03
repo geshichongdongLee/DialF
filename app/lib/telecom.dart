@@ -102,6 +102,9 @@ class Native {
     return value == null ? null : Map<String, dynamic>.from(value);
   }
 
+  static Future<String> hangupUiCall(String callId) async =>
+      (await _m.invokeMethod<String>('hangupUiCall', {'call_id': callId})) ?? 'failed';
+
   /// 请求 READ_PHONE_STATE 运行时权限，以获取系统级通话证据；
   /// 返回是否已授权（拒绝时通话状态如实保持 unknown）。
   static Future<bool> requestPhoneStatePermission() async =>
