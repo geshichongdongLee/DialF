@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'live_call_card.dart';
 import 'service_guard.dart';
+import 'setup_guide.dart';
 import 'settings_page.dart';
 import 'telecom.dart';
 
@@ -37,9 +38,12 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   ConnState _conn = ConnState.stopped;
   String _server = '';
+  String _connectionReason = '';
   bool _serviceEnabled = false;
   bool _wiredHeadset = true;
   bool? _defaultDialer;
+  bool? _audioConnected;
+  bool _guideShown = false;
   String _callState = 'unknown'; // idle/active/unknown（读不到按未知）
   String _pairedComputer = '';
   StreamSubscription<Map<String, dynamic>>? _sub;
@@ -86,11 +90,21 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _serviceEnabled = await Native.isServiceEnabled();
     _wiredHeadset = await Native.getWiredHeadset();
     _defaultDialer = await Native.isDefaultDialer();
+    try { _audioConnected = await Native.connectedAudioDevice(); } catch (_) { _audioConnected = null; }
     _callState = await Native.currentCallState();
     if (_serviceEnabled && _conn == ConnState.stopped) {
       _conn = ConnState.connecting; // 已启用未连接＝正在连接（不冒充已连接）
     }
     if (mounted) setState(() {});
+    if (!_guideShown && await Native.needsSetupGuide() && mounted) {
+      _guideShown = true;
+      await _openGuide();
+    }
+  }
+
+  Future<void> _openGuide() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SetupGuide()));
+    if (mounted) await _bootstrap();
   }
 
   void _onEvent(Map<String, dynamic> e) {
@@ -102,6 +116,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ? ConnState.connected
               : (_serviceEnabled ? ConnState.error : ConnState.stopped);
           _server = (e['server'] as String?) ?? _server;
+          _connectionReason = connected ? '' : ((e['reason'] as String?) ?? '');
         });
         break;
       case 'call_state':
@@ -146,6 +161,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _retryConnection() async {
+    final state = await Native.currentCallState();
+    if (!mounted) return;
+    if (state != 'idle') {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('通话中或电话状态未知，暂不能重新连接')));
+      return;
+    }
+    final result = await Native.reconnectAfterPairing();
+    if (!mounted) return;
+    final message = switch (result) {
+      'reconnecting' => '正在尝试重新连接，请查看首页状态',
+      'already_connected' => '当前连接配置未变化，请查看首页状态',
+      'invalid_server' => '电脑地址无法解析，请检查连接设置',
+      'deferred_call' => '通话中，暂不能重新连接',
+      _ => '手机服务未运行，请先启动服务',
+    };
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   void dispose() {
     _sub?.cancel();
@@ -173,7 +208,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           Icons.error_outline,
           Colors.orange,
           '连接异常',
-          '手机无法连接电脑：请检查两台设备在同一网络',
+          _connectionReason == 'key_rejected'
+              ? '电脑拒绝了连接密钥，请重新扫码配对'
+              : '尚未连接电脑，请检查网络和电脑服务，或重新扫码',
         ),
       ConnState.stopped => (
           Icons.stop_circle_outlined,
@@ -222,36 +259,32 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(_conn == ConnState.connected && _defaultDialer == true
-                  ? '连接和拨号权限已就绪'
-                  : '面试准备检查',
-                  style: Theme.of(context).textTheme.titleMedium),
-              const SizedBox(height: 8),
-              Text(_conn == ConnState.connected ? '✓ 电脑已连接' : '○ 电脑尚未连接'),
-              Text(_serviceEnabled ? '✓ 已启用手机服务' : '○ 请启动手机服务'),
-              Text(_defaultDialer == null ? '○ 正在检查拨号权限' :
-                  _defaultDialer! ? '✓ 默认拨号权限已授予' : '○ 请设置默认拨号应用'),
-              const Text('○ 音频实际路线需在通话时确认'),
-              if (!_serviceEnabled || _defaultDialer != true || _conn != ConnState.connected)
-                TextButton(onPressed: _openSettings, child: const Text('检查连接和权限')),
+              Text('面试准备', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 10),
+              Text(_serviceEnabled ? '手机服务 · 已启用' : '手机服务 · 未启用'),
+              const SizedBox(height: 6),
+              Text(_defaultDialer == null ? '默认拨号 · 检查中' :
+                  _defaultDialer! ? '默认拨号 · 已设置' : '默认拨号 · 需要设置'),
+              const SizedBox(height: 6),
+              Text(_audioConnected == null ? '音频设备 · 暂无法识别' :
+                  _audioConnected! ? '音频设备 · 检测到有线或 USB 设备' : '音频设备 · 未检测到有线或 USB 设备'),
+              const SizedBox(height: 4),
+              Text(_wiredHeadset ? '已选择有线路线；实际通话音频需测试' : '已选择手机听筒；实际路线需通话时确认',
+                  style: Theme.of(context).textTheme.bodySmall),
+              TextButton(onPressed: _bootstrap, child: const Text('刷新设备状态')),
+              if (!_serviceEnabled) ...[
+                const SizedBox(height: 12),
+                FilledButton.icon(onPressed: () async {
+                  await Native.startService();
+                  if (mounted) setState(() { _serviceEnabled = true; _conn = ConnState.connecting; });
+                }, icon: const Icon(Icons.play_arrow), label: const Text('启动服务')),
+              ] else if (_conn == ConnState.error) ...[
+                const SizedBox(height: 8),
+                TextButton(onPressed: _retryConnection, child: const Text('重新连接')),
+                TextButton(onPressed: _openSettings, child: const Text('检查连接设置或重新扫码')),
+              ],
             ]),
           ),
-        ),
-        ListTile(
-          leading: Icon(
-            _serviceEnabled ? Icons.play_circle : Icons.stop_circle_outlined,
-            color: _serviceEnabled ? Colors.green : Colors.grey,
-          ),
-          title: const Text('手机服务'),
-          subtitle: Text(_serviceEnabled ? '运行中' : '未启动'),
-        ),
-        ListTile(
-          leading: Icon(Icons.headset_mic,
-              color: _wiredHeadset ? Colors.green : Colors.grey),
-          title: const Text('音频路线'),
-          subtitle: Text(_wiredHeadset
-              ? '有线耳机（已设置）——实际路由在通话时生效'
-              : '手机听筒——实际路由在通话时生效'),
         ),
         const SizedBox(height: 12),
         FilledButton.icon(
@@ -259,26 +292,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           icon: const Icon(Icons.settings),
           label: const Text('连接设置'),
         ),
-        const SizedBox(height: 8),
-        OutlinedButton.icon(
-          onPressed: _serviceEnabled ? _stopService : null,
-          icon: const Icon(Icons.stop_circle_outlined),
-          label: const Text('停止服务'),
-        ),
-        if (!_serviceEnabled) ...[
-          const SizedBox(height: 8),
-          FilledButton.tonalIcon(
-            onPressed: () async {
-              await Native.startService();
-              setState(() {
-                _serviceEnabled = true;
-                _conn = ConnState.connecting;
-              });
-            },
-            icon: const Icon(Icons.play_arrow),
-            label: const Text('启动服务'),
-          ),
-        ],
+        TextButton.icon(onPressed: _openGuide,
+            icon: const Icon(Icons.checklist), label: const Text('配置引导')),
+        if (_serviceEnabled) TextButton.icon(onPressed: _stopService,
+            icon: const Icon(Icons.stop_circle_outlined), label: const Text('停止服务')),
+
       ]),
     );
   }

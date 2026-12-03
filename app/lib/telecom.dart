@@ -6,6 +6,12 @@ import 'package:flutter/services.dart';
 class Native {
   static const MethodChannel _m = MethodChannel('dialf/telecom');
   static const EventChannel _e = EventChannel('dialf/events');
+
+  static Future<bool?> connectedAudioDevice() =>
+      _m.invokeMethod<bool>('getConnectedAudioDevice');
+  static Future<bool> needsSetupGuide() async =>
+      (await _m.invokeMethod<bool>('needsSetupGuide')) ?? false;
+  static Future<void> markSetupGuideSeen() => _m.invokeMethod('markSetupGuideSeen');
   static Stream<Map<String, dynamic>>? _events;
 
   /// Status + call/SMS/dialer-role events emitted by the native side.

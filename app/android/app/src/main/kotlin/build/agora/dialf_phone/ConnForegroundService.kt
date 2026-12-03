@@ -647,9 +647,10 @@ class ConnForegroundService : Service() {
         cancelHeartbeat()
         ws = null
         notify("Reconnecting…")
-        Dialf.emit(mapOf("type" to "status", "connected" to false))
         val keyReject = keyRejectFailover
         keyRejectFailover = false
+        Dialf.emit(mapOf("type" to "status", "connected" to false,
+            "reason" to if (keyReject) "key_rejected" else "unknown"))
         // Did this socket ever complete a handshake? If not, the endpoint is a black hole
         // (connect timeout / refused / not a daemon). It never rejects our key, so without
         // this it would hold the front of the queue forever, burning a connect timeout per
@@ -708,7 +709,7 @@ class ConnForegroundService : Service() {
             val parts = server.split(":")
             val target = wsUrl(parts[0], parts.getOrNull(1)?.toIntOrNull() ?: 8765)
                 ?: return "invalid_server"
-            if (currentUrl == target && currentKey == key) return "already_connected"
+            if (ws != null && currentUrl == target && currentKey == key) return "already_connected"
             drive()
             return "reconnecting"
         }
