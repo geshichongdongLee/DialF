@@ -256,21 +256,25 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 12),
         if (_liveCall == null) Card(
+          color: Colors.white,
+          elevation: 0,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Expanded(child: Text('面试准备', style: Theme.of(context).textTheme.titleMedium)),
-                TextButton.icon(onPressed: _bootstrap, icon: const Icon(Icons.refresh, size: 18),
-                    label: const Text('刷新')),
+                TextButton(onPressed: _bootstrap, child: const Text('刷新')),
               ]),
               const SizedBox(height: 4),
               _ReadinessItem(icon: Icons.power_settings_new_rounded,
                   title: '手机服务', value: _serviceEnabled ? '已启用' : '未启用',
                   ready: _serviceEnabled),
+              const Divider(height: 1, indent: 32),
               _ReadinessItem(icon: Icons.dialpad_rounded,
                   title: '默认拨号', value: _defaultDialer == null ? '检查中' :
                     _defaultDialer! ? '已设置' : '需要设置', ready: _defaultDialer),
+              const Divider(height: 1, indent: 32),
               _ReadinessItem(icon: Icons.headset_mic_outlined,
                   title: '音频设备', value: _audioConnected == null ? '暂无法识别' :
                     _audioConnected! ? '检测到设备' : '未检测到设备',
@@ -320,29 +324,22 @@ class _ReadinessItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = ready == true ? const Color(0xff24866b)
-        : ready == false ? const Color(0xffaa7131) : const Color(0xff526b89);
+    final statusColor = ready == false ? const Color(0xffad6a27) : const Color(0xff737983);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
+      padding: const EdgeInsets.symmetric(vertical: 14),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Container(width: 40, height: 40,
-          decoration: BoxDecoration(color: color.withValues(alpha: .09),
-              borderRadius: BorderRadius.circular(12)),
-          child: Icon(icon, size: 21, color: color)),
-        const SizedBox(width: 12),
+        Icon(icon, size: 21, color: const Color(0xff747c86)),
+        const SizedBox(width: 11),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
+            Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w500))),
             const SizedBox(width: 8),
-            Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              decoration: BoxDecoration(color: color.withValues(alpha: .09),
-                  borderRadius: BorderRadius.circular(20)),
-              child: Text(value, style: TextStyle(color: color, fontSize: 12,
-                  fontWeight: FontWeight.w600))),
+            Flexible(child: Text(value, textAlign: TextAlign.end,
+                style: TextStyle(color: statusColor, fontSize: 13))),
           ]),
           if (detail != null) ...[
             const SizedBox(height: 3),
-            Text(detail!, style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600)),
+            Text(detail!, style: const TextStyle(fontSize: 12, color: Color(0xff858b94))),
           ],
         ])),
       ]),
