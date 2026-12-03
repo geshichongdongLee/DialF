@@ -37,8 +37,10 @@ void main() {
 
     expect(find.text('面试电话助手'), findsWidgets);
     expect(find.text('服务未启动'), findsOneWidget);
-    expect(find.text('手机服务 · 未启用'), findsOneWidget);
-    expect(find.text('音频设备 · 暂无法识别'), findsOneWidget);
+    expect(find.text('手机服务'), findsOneWidget);
+    expect(find.text('未启用'), findsOneWidget);
+    expect(find.text('音频设备'), findsOneWidget);
+    expect(find.text('暂无法识别'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('连接设置'), 250);
     expect(find.text('连接设置'), findsOneWidget);
     expect(find.text('启动服务'), findsOneWidget);

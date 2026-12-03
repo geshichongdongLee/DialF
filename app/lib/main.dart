@@ -264,17 +264,18 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 TextButton.icon(onPressed: _bootstrap, icon: const Icon(Icons.refresh, size: 18),
                     label: const Text('刷新')),
               ]),
-              const SizedBox(height: 10),
-              Text(_serviceEnabled ? '手机服务 · 已启用' : '手机服务 · 未启用'),
-              const SizedBox(height: 6),
-              Text(_defaultDialer == null ? '默认拨号 · 检查中' :
-                  _defaultDialer! ? '默认拨号 · 已设置' : '默认拨号 · 需要设置'),
-              const SizedBox(height: 6),
-              Text(_audioConnected == null ? '音频设备 · 暂无法识别' :
-                  _audioConnected! ? '音频设备 · 检测到有线或 USB 设备' : '音频设备 · 未检测到有线或 USB 设备'),
               const SizedBox(height: 4),
-              Text(_wiredHeadset ? '已选择有线路线；实际通话音频需测试' : '已选择手机听筒；实际路线需通话时确认',
-                  style: Theme.of(context).textTheme.bodySmall),
+              _ReadinessItem(icon: Icons.power_settings_new_rounded,
+                  title: '手机服务', value: _serviceEnabled ? '已启用' : '未启用',
+                  ready: _serviceEnabled),
+              _ReadinessItem(icon: Icons.dialpad_rounded,
+                  title: '默认拨号', value: _defaultDialer == null ? '检查中' :
+                    _defaultDialer! ? '已设置' : '需要设置', ready: _defaultDialer),
+              _ReadinessItem(icon: Icons.headset_mic_outlined,
+                  title: '音频设备', value: _audioConnected == null ? '暂无法识别' :
+                    _audioConnected! ? '检测到设备' : '未检测到设备',
+                  ready: _audioConnected == true ? null : _audioConnected,
+                  detail: _wiredHeadset ? '已选有线路线，实际通话音频需测试' : '已选手机听筒，实际路线需通话时确认'),
               if (_serviceEnabled && _conn == ConnState.error) ...[
                 const SizedBox(height: 8),
                 TextButton(onPressed: _retryConnection, child: const Text('重新连接')),
@@ -302,6 +303,48 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (_serviceEnabled) TextButton.icon(onPressed: _stopService,
             icon: const Icon(Icons.stop_circle_outlined), label: const Text('停止服务')),
 
+      ]),
+    );
+  }
+}
+
+class _ReadinessItem extends StatelessWidget {
+  const _ReadinessItem({required this.icon, required this.title, required this.value,
+    required this.ready, this.detail});
+
+  final IconData icon;
+  final String title;
+  final String value;
+  final bool? ready;
+  final String? detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = ready == true ? const Color(0xff24866b)
+        : ready == false ? const Color(0xffaa7131) : const Color(0xff526b89);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(width: 40, height: 40,
+          decoration: BoxDecoration(color: color.withValues(alpha: .09),
+              borderRadius: BorderRadius.circular(12)),
+          child: Icon(icon, size: 21, color: color)),
+        const SizedBox(width: 12),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
+            const SizedBox(width: 8),
+            Container(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(color: color.withValues(alpha: .09),
+                  borderRadius: BorderRadius.circular(20)),
+              child: Text(value, style: TextStyle(color: color, fontSize: 12,
+                  fontWeight: FontWeight.w600))),
+          ]),
+          if (detail != null) ...[
+            const SizedBox(height: 3),
+            Text(detail!, style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600)),
+          ],
+        ])),
       ]),
     );
   }
