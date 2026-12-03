@@ -15,6 +15,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.nsd.NsdManager
 import android.os.BatteryManager
+import android.net.wifi.WifiManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Handler
@@ -142,6 +143,7 @@ class ConnForegroundService : Service() {
     // Held while the user enables the foreground service, including on battery.
     // PARTIAL keeps the CPU available; the screen stays off. Released on service stop.
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     // A separate, short, self-releasing CPU wake lock held only around an inbound ring — so the
     // link can be rebuilt and the call reported even if the normal service isn't running.
     // Independent of power state; times out via acquire(RING_WAKE_MS).
@@ -191,12 +193,23 @@ class ConnForegroundService : Service() {
                     }
                 Log.i(TAG, "service enabled -> wake lock held (CPU awake, screen off)")
             }
+            if (wifiLock == null) {
+                try {
+                    wifiLock = getSystemService(WifiManager::class.java)
+                        ?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "DialF:service-wifi")
+                        ?.apply { setReferenceCounted(false); acquire() }
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "wifi lock unavailable", e)
+                }
+            }
         } else {
             wakeLock?.let {
                 if (it.isHeld) it.release()
                 Log.i(TAG, "service stopped -> wake lock released")
             }
             wakeLock = null
+            wifiLock?.let { if (it.isHeld) it.release() }
+            wifiLock = null
         }
     }
 
