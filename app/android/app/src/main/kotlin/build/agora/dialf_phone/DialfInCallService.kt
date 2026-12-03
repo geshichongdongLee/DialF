@@ -43,6 +43,7 @@ class DialfInCallService : InCallService() {
     }
 
     override fun onCallAdded(call: Call) {
+        Log.i(TAG, "system call added; state=${call.state}")
         Dialf.noteUiInitial(call)
         val cb = object : Call.Callback() {
             override fun onDetailsChanged(c: Call, details: Call.Details) {
@@ -50,6 +51,7 @@ class DialfInCallService : InCallService() {
             }
 
             override fun onStateChanged(c: Call, state: Int) {
+                Log.i(TAG, "system call state changed; state=$state")
                 Dialf.noteUiTransition(c, state)
                 Dialf.emitCallState(c)
                 // A call that rings after being added (some devices add it before RINGING): make
@@ -98,6 +100,7 @@ class DialfInCallService : InCallService() {
     }
 
     override fun onCallRemoved(call: Call) {
+        Log.i(TAG, "system call removed")
         callbacks.remove(call)?.let { call.unregisterCallback(it) }
         val uiCallId = Dialf.idFor(call)
         // Ensure Dart sees the terminal state, then forget the mapping.

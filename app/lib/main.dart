@@ -49,6 +49,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   StreamSubscription<Map<String, dynamic>>? _sub;
   Map<String, dynamic>? _liveCall;
   Timer? _endedTimer;
+  Timer? _unknownCallTimer;
   int _callEventGeneration = 0;
 
   @override
@@ -81,6 +82,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _liveCall = state == 'idle' ? null : {'phase': 'unknown'};
       _callState = state;
     });
+    _unknownCallTimer?.cancel();
+    if (state != 'idle') {
+      // An untracked system call has no InCallService events. Recheck until
+      // Android itself reports idle or a real call event supersedes this view.
+      _unknownCallTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted && _liveCall?['phase'] == 'unknown') {
+          unawaited(_syncUiCall());
+        }
+      });
+    }
   }
 
   Future<void> _bootstrap() async {
@@ -127,6 +138,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         break;
       case 'ui_call':
         _callEventGeneration++;
+        _unknownCallTimer?.cancel();
         _endedTimer?.cancel();
         setState(() => _liveCall = e);
         if (e['phase'] == 'ended') {
@@ -211,6 +223,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _sub?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _endedTimer?.cancel();
+    _unknownCallTimer?.cancel();
     super.dispose();
   }
 

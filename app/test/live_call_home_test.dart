@@ -47,4 +47,34 @@ void main() {
     messenger.setMockStreamHandler(events, null);
     messenger.setMockMethodCallHandler(methods, null);
   });
+
+  testWidgets('未跟踪的电话结束后重新查询并清除确认中状态', (tester) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    String state = 'active';
+    messenger.setMockStreamHandler(events, MockStreamHandler.inline(onListen: (arguments, eventSink) {}));
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      switch (call.method) {
+        case 'savedConfig': return {'device_id': 'test', 'name': 'test', 'key': 'test', 'server': ''};
+        case 'isServiceEnabled': return true;
+        case 'getWiredHeadset': return true;
+        case 'currentCallState': return state;
+        case 'currentUiCall': return null;
+        default: return null;
+      }
+    });
+    await tester.pumpWidget(const DialfApp());
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(find.text('通话状态确认中'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('通话状态确认中'), findsOneWidget);
+    state = 'idle';
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    expect(find.text('通话状态确认中'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    messenger.setMockStreamHandler(events, null);
+    messenger.setMockMethodCallHandler(methods, null);
+  });
 }
