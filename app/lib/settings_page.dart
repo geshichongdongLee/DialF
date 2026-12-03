@@ -149,8 +149,8 @@ class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver
                 secondary: const Icon(Icons.headset_mic),
                 title: const Text('音频路线'),
                 subtitle: Text(_wiredHeadset
-                    ? '有线耳机（已设置）——实际路由在通话时生效'
-                    : '手机听筒——实际路由在通话时生效'),
+                    ? '有线耳机（已设置）\n实际路由在通话时生效'
+                    : '手机听筒\n实际路由在通话时生效'),
                 value: _wiredHeadset,
                 onChanged: (v) async {
                   await Native.setWiredHeadset(v);

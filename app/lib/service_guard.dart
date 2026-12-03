@@ -12,7 +12,7 @@ Future<bool> confirmStopService(BuildContext context, String callState) async {
       '暂时无法确认通话状态：若当前有通话，停止服务将失去对通话的控制'
           '（通话不会被挂断）。确定停止？',
     _ =>
-      '停止后手机将不再连接电脑，面试机器人无法通过本机拨打/控制电话。确定停止？',
+      '停止后手机将不再连接电脑，电脑无法再通过本机拨打电话。确定停止？',
   };
   return await showDialog<bool>(
         context: context,

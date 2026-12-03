@@ -18,7 +18,7 @@ class DialfApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '面试电话助手',
+      title: '电话助手',
       theme: ThemeData(colorSchemeSeed: Colors.blue, useMaterial3: true),
       home: const HomePage(),
     );
@@ -140,6 +140,31 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _startService() async {
+    await Native.startService();
+    if (mounted) setState(() { _serviceEnabled = true; _conn = ConnState.connecting; });
+  }
+
+  Future<void> _fixDialerRole() async {
+    if (_defaultDialer == true) {
+      await Native.openDefaultAppsSettings();
+    } else {
+      await Native.requestDialerRole();
+    }
+    await _bootstrap();
+  }
+
+  Future<void> _recheckAudio() async {
+    bool? audio;
+    try { audio = await Native.connectedAudioDevice(); } catch (_) { audio = null; }
+    if (!mounted) return;
+    setState(() => _audioConnected = audio);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+      audio == null ? '暂时无法读取设备状态，请检查连接'
+          : audio ? '已检测到音频设备'
+          : '仍未检测到有线或 USB 音频设备，请检查连接')));
+  }
+
   Future<void> _openSettings() async {
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => SettingsPage(onChanged: _bootstrap)),
@@ -225,7 +250,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _ => '未知',
     };
     return Scaffold(
-      appBar: AppBar(title: const Text('面试电话助手')),
+      appBar: AppBar(title: const Text('电话助手')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         if (_liveCall != null) ...[
           ListTile(
@@ -263,23 +288,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             padding: const EdgeInsets.all(16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                Expanded(child: Text('面试准备', style: Theme.of(context).textTheme.titleMedium)),
+                Expanded(child: Text('通话准备', style: Theme.of(context).textTheme.titleMedium)),
                 TextButton(onPressed: _bootstrap, child: const Text('刷新')),
               ]),
               const SizedBox(height: 4),
               _ReadinessItem(icon: Icons.power_settings_new_rounded,
                   title: '手机服务', value: _serviceEnabled ? '已启用' : '未启用',
-                  ready: _serviceEnabled),
+                  ready: _serviceEnabled,
+                  onTap: _serviceEnabled ? null : _startService),
               const Divider(height: 1, indent: 32),
               _ReadinessItem(icon: Icons.dialpad_rounded,
                   title: '默认拨号', value: _defaultDialer == null ? '检查中' :
-                    _defaultDialer! ? '已设置' : '需要设置', ready: _defaultDialer),
+                    _defaultDialer! ? '已设置' : '需要设置', ready: _defaultDialer,
+                  onTap: _defaultDialer == null ? null : _fixDialerRole),
               const Divider(height: 1, indent: 32),
               _ReadinessItem(icon: Icons.headset_mic_outlined,
                   title: '音频设备', value: _audioConnected == null ? '暂无法识别' :
                     _audioConnected! ? '检测到设备' : '未检测到设备',
                   ready: _audioConnected == true ? null : _audioConnected,
-                  detail: _wiredHeadset ? '已选有线路线，实际通话音频需测试' : '已选手机听筒，实际路线需通话时确认'),
+                  detail: _wiredHeadset ? '已选有线路线；实际通话音频可在电脑端发起测试通话验证' : '已选手机听筒，实际路线需通话时确认',
+                  onTap: _recheckAudio),
               if (_serviceEnabled && _conn == ConnState.error) ...[
                 const SizedBox(height: 8),
                 TextButton(onPressed: _retryConnection, child: const Text('重新连接')),
@@ -291,10 +319,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         const SizedBox(height: 12),
         if (!_serviceEnabled && _liveCall == null) ...[
           SizedBox(width: double.infinity, child: FilledButton.icon(
-            onPressed: () async {
-              await Native.startService();
-              if (mounted) setState(() { _serviceEnabled = true; _conn = ConnState.connecting; });
-            }, icon: const Icon(Icons.play_arrow), label: const Text('启动服务'))),
+            onPressed: _startService, icon: const Icon(Icons.play_arrow), label: const Text('启动服务'))),
           const SizedBox(height: 10),
         ],
         Row(children: [
@@ -314,18 +339,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
 class _ReadinessItem extends StatelessWidget {
   const _ReadinessItem({required this.icon, required this.title, required this.value,
-    required this.ready, this.detail});
+    required this.ready, this.detail, this.onTap});
 
   final IconData icon;
   final String title;
   final String value;
   final bool? ready;
   final String? detail;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    final statusColor = ready == false ? const Color(0xffad6a27) : const Color(0xff737983);
-    return Padding(
+    final statusColor = ready == false ? const Color(0xffad6a27)
+        : ready == true ? const Color(0xff2e7d32) : const Color(0xff737983);
+    final content = Padding(
       padding: const EdgeInsets.symmetric(vertical: 14),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Icon(icon, size: 21, color: const Color(0xff747c86)),
@@ -342,7 +369,12 @@ class _ReadinessItem extends StatelessWidget {
             Text(detail!, style: const TextStyle(fontSize: 12, color: Color(0xff858b94))),
           ],
         ])),
+        if (onTap != null)
+          const Padding(padding: EdgeInsets.only(left: 4, top: 1),
+              child: Icon(Icons.chevron_right, size: 20, color: Color(0xff9aa0a8))),
       ]),
     );
+    if (onTap == null) return content;
+    return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(8), child: content);
   }
 }

@@ -35,7 +35,7 @@ void main() {
     await tester.pumpWidget(const DialfApp());
     await tester.pumpAndSettle();
 
-    expect(find.text('面试电话助手'), findsWidgets);
+    expect(find.text('电话助手'), findsWidgets);
     expect(find.text('服务未启动'), findsOneWidget);
     expect(find.text('手机服务'), findsOneWidget);
     expect(find.text('未启用'), findsOneWidget);
